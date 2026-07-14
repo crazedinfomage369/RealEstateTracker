@@ -135,7 +135,7 @@ class MarketAnalyzer:
         selected_district = st.selectbox("Filter by District:", districts)
         
         df_show = self.df_display if selected_district == "All" else self.df_display[self.df_display['District'] == selected_district]
-        st.dataframe(df_show, use_container_width=True, height=400)
+        st.dataframe(df_show, height=400)
 
 if __name__ == "__main__":
     app = MarketAnalyzer()
