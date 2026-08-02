@@ -1,7 +1,7 @@
 """
 Module: scraper.py
 Author: crazedinfomage369
-Description: SP2 - Ultimate Anti-Bot Web Scraping Module (Homedy, Mogi, BatDongSan).
+Description: SP2 - Ultimate Anti-Bot Web Scraping Module (Speed Optimized, Fixed UC & Deduplicated).
 """
 import time
 import random
@@ -12,6 +12,7 @@ from abc import ABC, abstractmethod
 from bs4 import BeautifulSoup
 from selenium import webdriver
 from selenium.webdriver.chrome.options import Options
+import undetected_chromedriver as uc
 from models import Apartment, House, Land
 
 class BaseScraper(ABC):
@@ -30,20 +31,14 @@ class BaseScraper(ABC):
         ]
 
     def create_stealth_driver(self):
-        """Creates a Selenium WebDriver configured to bypass bot detection and STAY OPEN."""
         chrome_options = Options()
         chrome_options.add_argument("--disable-gpu")
         chrome_options.add_argument("--window-size=1280,720")
         chrome_options.add_argument(f"user-agent={self.headers['User-Agent']}")
-        
-        # Hide automation flags
         chrome_options.add_argument("--disable-blink-features=AutomationControlled")
         chrome_options.add_experimental_option("excludeSwitches", ["enable-automation", "enable-logging"])
         chrome_options.add_experimental_option('useAutomationExtension', False)
-        
-        # Detach keeps the browser open so you can solve captchas or inspect DOM
         chrome_options.add_experimental_option("detach", True)
-        
         driver = webdriver.Chrome(options=chrome_options)
         driver.execute_script("Object.defineProperty(navigator, 'webdriver', {get: () => undefined})")
         return driver
@@ -71,10 +66,8 @@ class BaseScraper(ABC):
         return None
 
     def wait_for_human_captcha(self, driver, site_name):
-        """Thread-safe loop checking browser title for Cloudflare challenge."""
         wait_time = 0
         max_wait = 60 
-        
         while wait_time < max_wait:
             title = driver.title.lower()
             if "just a moment" in title or "attention required" in title:
@@ -83,7 +76,6 @@ class BaseScraper(ABC):
                 wait_time += 5
             else:
                 return True 
-                
         print(f"[ERROR] {site_name} Captcha timeout.")
         return False
 
@@ -97,6 +89,7 @@ class HomedyScraper(BaseScraper):
         print("\n[INFO] HomedyScraper (Selenium): Initializing Stealth WebDriver...")
         base_url = "https://homedy.com/ban-nha-dat-ha-noi"
         scraped_data = []
+        seen_links = set() # Rổ lọc trùng lặp
         max_pages = 50
         driver = None
         
@@ -108,9 +101,8 @@ class HomedyScraper(BaseScraper):
                 
                 url = base_url if current_page == 1 else f"{base_url}/p{current_page}"
                 driver.get(url)
-                
                 if not self.wait_for_human_captcha(driver, "Homedy"): break
-                time.sleep(3) 
+                time.sleep(2) 
                 
                 soup = BeautifulSoup(driver.page_source, "html.parser")
                 title_tags = soup.find_all('a', class_=re.compile('title'))
@@ -121,7 +113,6 @@ class HomedyScraper(BaseScraper):
                     item = a_tag.find_parent('div') or a_tag.find_parent('li')
                     if not item: continue
                     
-                    title = a_tag.get('title', a_tag.text.strip())
                     link = "https://homedy.com" + a_tag['href'] if a_tag.has_attr('href') and a_tag['href'].startswith('/') else "No Link"
                     
                     price_tag = item.find('span', class_='price')
@@ -145,6 +136,13 @@ class HomedyScraper(BaseScraper):
                     district = self.extract_strict_district(full_address)
                     if not district: continue
 
+                    # BỘ LỌC LẤP LIẾM: Nếu link rác hoặc link đã cào rồi -> Next luôn
+                    if link == "No Link" or link in seen_links:
+                        continue
+                    
+                    seen_links.add(link)
+                    
+                    title = a_tag.get('title', a_tag.text.strip())
                     listing_date = datetime.now().strftime("%Y-%m-%d")
 
                     if "căn hộ" in title.lower() or "chung cư" in title.lower():
@@ -167,31 +165,40 @@ class HomedyScraper(BaseScraper):
 
 
 class BatDongSanScraper(BaseScraper):
+    def create_uc_driver(self):
+        print("\n[INFO] BatDongSan đang bị chặn. Kích hoạt undetected-chromedriver (Tối ưu tốc độ)...")
+        options = uc.ChromeOptions()
+        options.add_argument(f"--user-agent={self.headers['User-Agent']}")
+        options.add_argument("--disable-popup-blocking")
+        options.add_argument("--no-first-run")
+        options.add_argument("--window-size=1280,720")
+        options.page_load_strategy = 'eager'
+        options.add_argument('--blink-settings=imagesEnabled=false')
+        driver = uc.Chrome(options=options, use_subprocess=True, version_main=150)
+        return driver
+
     def scrape(self, target_listings=500):
-        print("\n[INFO] BatDongSanScraper (Selenium): Initializing Stealth WebDriver...")
+        print("\n[INFO] BatDongSanScraper: Bắt đầu chạy...")
         base_url = "https://batdongsan.com.vn/ban-nha-dat-ha-noi"
         scraped_data = []
+        seen_links = set() # Rổ lọc trùng lặp
         max_pages = 50
         driver = None
         
         try:
-            driver = self.create_stealth_driver()
+            driver = self.create_uc_driver()
             
             for current_page in range(1, max_pages + 1):
                 if len(scraped_data) >= target_listings: break
                 
                 url = base_url if current_page == 1 else f"{base_url}/p{current_page}"
                 driver.get(url)
-                
                 if not self.wait_for_human_captcha(driver, "BatDongSan"): break
-                time.sleep(3) 
+                time.sleep(1.5) 
                 
                 soup = BeautifulSoup(driver.page_source, 'html.parser')
-                
                 articles = soup.find_all('a', class_=re.compile('js__product-link-for-product-id'))
-                if not articles:
-                    articles = soup.find_all('div', class_='re__card-info')
-
+                if not articles: articles = soup.find_all('div', class_='re__card-info')
                 if not articles:
                     print(f"[WARNING] BatDongSan page {current_page} empty. Check browser for Captcha.")
                     break
@@ -199,10 +206,6 @@ class BatDongSanScraper(BaseScraper):
                 for item in articles:
                     if len(scraped_data) >= target_listings: break
                     try:
-                        title_tag = item.find('span', class_=re.compile('pr-title'))
-                        if not title_tag: continue
-                        title = title_tag.text.strip()
-                        
                         link = "No Link"
                         if item.name == 'a' and item.has_attr('href'):
                             link = "https://batdongsan.com.vn" + item['href']
@@ -226,13 +229,19 @@ class BatDongSanScraper(BaseScraper):
                         full_address = ""
                         if loc_div:
                             span_loc = loc_div.find_all('span')
-                            if len(span_loc) > 1:
-                                full_address = span_loc[1].text.strip()
-                            else:
-                                full_address = loc_div.text.strip()
+                            if len(span_loc) > 1: full_address = span_loc[1].text.strip()
+                            else: full_address = loc_div.text.strip()
 
                         district = self.extract_strict_district(full_address)
                         if not district: continue 
+
+                        # BỘ LỌC LẤP LIẾM
+                        if link == "No Link" or link in seen_links: continue
+                        seen_links.add(link)
+
+                        title_tag = item.find('span', class_=re.compile('pr-title'))
+                        if not title_tag: continue
+                        title = title_tag.text.strip()
 
                         date_tag = item.find('span', class_=re.compile('re__card-published-info-published-at'))
                         listing_date = datetime.now().strftime("%Y-%m-%d")
@@ -241,8 +250,7 @@ class BatDongSanScraper(BaseScraper):
                             try:
                                 parsed_date = datetime.strptime(raw_date, "%d/%m/%Y")
                                 listing_date = parsed_date.strftime("%Y-%m-%d")
-                            except Exception:
-                                pass 
+                            except Exception: pass 
 
                         if "căn hộ" in title.lower() or "chung cư" in title.lower():
                             prop = Apartment(title, price_billion, area, full_address, district, link, listing_date)
@@ -250,8 +258,7 @@ class BatDongSanScraper(BaseScraper):
                         else: prop = House(title, price_billion, area, full_address, district, link, listing_date)
                         
                         scraped_data.append(prop.to_dict())
-                    except Exception: 
-                        continue
+                    except Exception: continue
                 
                 print(f"  [+] BatDongSan Page {current_page} processed.")
                         
@@ -270,6 +277,7 @@ class MogiScraper(BaseScraper):
         print("\n[INFO] MogiScraper (Selenium): Initializing Stealth WebDriver...")
         base_url = "https://mogi.vn/ha-noi/mua-nha-dat"
         scraped_data = []
+        seen_links = set() # Rổ lọc trùng lặp
         max_pages = 50
         driver = None
         
@@ -281,9 +289,8 @@ class MogiScraper(BaseScraper):
                 
                 url = base_url if current_page == 1 else f"{base_url}?cp={current_page}"
                 driver.get(url)
-                
                 if not self.wait_for_human_captcha(driver, "Mogi"): break
-                time.sleep(3) 
+                time.sleep(2) 
                 
                 soup = BeautifulSoup(driver.page_source, 'html.parser')
                 title_tags = soup.find_all('h2', class_='prop-title')
@@ -298,15 +305,10 @@ class MogiScraper(BaseScraper):
                         article = h2.find_parent('div') or h2.find_parent('li')
                         if not article: continue
                         
-                        title = h2.text.strip()
-                        
                         a_tag = article.find('a', href=True)
-                        if a_tag and a_tag['href'].startswith('/'):
-                            link = "https://mogi.vn" + a_tag['href']
-                        elif a_tag and a_tag['href'].startswith('http'):
-                            link = a_tag['href']
-                        else:
-                            link = "No Link"
+                        if a_tag and a_tag['href'].startswith('/'): link = "https://mogi.vn" + a_tag['href']
+                        elif a_tag and a_tag['href'].startswith('http'): link = a_tag['href']
+                        else: link = "No Link"
 
                         price_tag = article.find('div', class_='price')
                         price_billion = self.parse_price(price_tag.text.strip()) if price_tag else 0.0
@@ -328,6 +330,11 @@ class MogiScraper(BaseScraper):
                         district = self.extract_strict_district(full_address)
                         if not district: continue 
 
+                        # BỘ LỌC LẤP LIẾM
+                        if link == "No Link" or link in seen_links: continue
+                        seen_links.add(link)
+
+                        title = h2.text.strip()
                         listing_date = datetime.now().strftime("%Y-%m-%d")
 
                         if "căn" in title.lower() or "chung cư" in title.lower():
@@ -336,8 +343,7 @@ class MogiScraper(BaseScraper):
                         else: prop = House(title, price_billion, area, full_address, district, link, listing_date)
                         
                         scraped_data.append(prop.to_dict())
-                    except Exception: 
-                        continue
+                    except Exception: continue
                 
                 print(f"  [+] Mogi Page {current_page} processed.")
                         
